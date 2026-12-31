@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/product-service/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY: asia-south1-docker.pkg.dev
+  IMAGE: asia-south1-docker.pkg.dev/devsecops-gke-17273/shop/product-service
+
+jobs:
+  build-scan-push:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t "$IMAGE:$GITHUB_SHA" apps/product-service
+
+      - name: Scan image
+        run: |
+          mkdir -p /tmp/scan
+          docker save "$IMAGE:$GITHUB_SHA" -o /tmp/scan/image.tar
+          docker run --rm -v /tmp/scan:/scan:ro \
+            ghcr.io/aquasecurity/trivy:0.76.2 image \
+            --input /scan/image.tar --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: projects/91278594859/locations/global/workloadIdentityPools/github/providers/github-actions
+          service_account: github-ci@devsecops-gke-17273.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+
+      - name: Push image
+        run: |
+          gcloud auth configure-docker "$REGISTRY" --quiet
+          docker push "$IMAGE:$GITHUB_SHA"
