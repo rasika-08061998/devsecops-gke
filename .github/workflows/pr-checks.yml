@@ -1,0 +1,29 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t product-service:ci apps/product-service
+
+      - name: Scan image
+        run: |
+          mkdir -p /tmp/scan
+          docker save product-service:ci -o /tmp/scan/image.tar
+          docker run --rm -v /tmp/scan:/scan:ro \
+            ghcr.io/aquasecurity/trivy:0.76.2 image \
+            --input /scan/image.tar --scanners vuln \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
